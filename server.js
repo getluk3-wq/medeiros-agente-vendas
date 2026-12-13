@@ -103,7 +103,45 @@ for(const table of ['services','products']){
     res.json({ok:true,id:info.lastInsertRowid});
   });
 }
-app.get('/api/conversations',(req,res)=>res.json(db.prepare('SELECT phone,COUNT(*) AS total,MAX(created_at) AS last_message FROM messages GROUP BY phone ORDER BY MAX(id) DESC').all()));
+
+app.get('/api/leads',(req,res)=>res.json(db.prepare('SELECT id,phone,name,source_group,original_message,service_interest,status,consent_to_dm,created_at FROM leads ORDER BY id DESC LIMIT 300').all()));
+app.put('/api/leads/:id',(req,res)=>{
+  const status=String(req.body?.status||'').trim();
+  const allowed=['novo','em_analise','interessado','nao_interessado','convertido','descartado'];
+  if(status&&!allowed.includes(status))return res.status(400).json({error:'Status inválido.'});
+  const consent=req.body?.consent_to_dm;
+  if(consent!==undefined&&![true,false,0,1].includes(consent))return res.status(400).json({error:'Consentimento inválido.'});
+  const lead=db.prepare('SELECT id FROM leads WHERE id=?').get(Number(req.params.id));
+  if(!lead)return res.status(404).json({error:'Lead não encontrado.'});
+  db.prepare('UPDATE leads SET status=COALESCE(?,status),consent_to_dm=COALESCE(?,consent_to_dm),updated_at=CURRENT_TIMESTAMP WHERE id=?')
+   .run(status||null,consent===undefined?null:(consent?1:0),lead.id);
+  res.json({ok:true});
+});
+app.get('/api/groups',(req,res)=>res.json(db.prepare('SELECT group_id,group_name,enabled FROM allowed_groups ORDER BY group_name').all()));
+app.get('/api/groups/available',async(req,res)=>{
+  try{res.json(await wa.listGroups());}
+  catch(e){res.status(503).json({error:'Conecte o WhatsApp para listar os grupos.'});}
+});
+app.post('/api/groups',(req,res)=>{
+  const id=String(req.body?.group_id||'').trim();
+  const name=String(req.body?.group_name||'').trim().slice(0,160);
+  if(!/^\\d{5,25}-\\d{5,25}@g\\.us$/.test(id))return res.status(400).json({error:'Selecione um grupo válido do WhatsApp.'});
+  db.prepare('INSERT INTO allowed_groups(group_id,group_name,enabled) VALUES(?,?,0) ON CONFLICT(group_id) DO UPDATE SET group_name=excluded.group_name')
+   .run(id,name);
+  res.json({ok:true});
+});
+app.put('/api/groups/:id',(req,res)=>{
+  const enabled=req.body?.enabled;
+  if(typeof enabled!=='boolean')return res.status(400).json({error:'Informe enabled como verdadeiro ou falso.'});
+  const result=db.prepare('UPDATE allowed_groups SET enabled=? WHERE group_id=?').run(enabled?1:0,req.params.id);
+  if(!result.changes)return res.status(404).json({error:'Grupo não encontrado.'});
+  res.json({ok:true});
+});
+app.delete('/api/groups/:id',(req,res)=>{
+  db.prepare('DELETE FROM allowed_groups WHERE group_id=?').run(req.params.id);
+  res.json({ok:true});
+});
+\napp.get('/api/conversations',(req,res)=>res.json(db.prepare('SELECT phone,COUNT(*) AS total,MAX(created_at) AS last_message FROM messages GROUP BY phone ORDER BY MAX(id) DESC').all()));
 app.get('/api/messages/:phone',(req,res)=>res.json(db.prepare('SELECT id,phone,direction,body,created_at FROM messages WHERE phone=? ORDER BY id DESC LIMIT 100').all(req.params.phone).reverse()));
 app.get('/api/whatsapp',(req,res)=>res.json(wa.getStatus()));
 app.post('/api/whatsapp/start',(req,res)=>{
