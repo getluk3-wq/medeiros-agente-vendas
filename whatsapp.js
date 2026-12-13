@@ -53,4 +53,4 @@ function start(io){
  });
  client.initialize().catch(e=>{status='erro';client=null;io.emit('wa',{status,error:e.message});});
 }
-module.exports={start,getStatus:()=>({status,qr,groupMonitoring:db.prepare('SELECT COUNT(*) AS n FROM allowed_groups WHERE enabled=1').get().n})};
+async function listGroups(){\n if(!client||status!=='conectado')return [];\n const chats=await client.getChats();\n return chats.filter(chat=>chat.isGroup).map(chat=>({id:chat.id._serialized,name:chat.name||'Grupo sem nome'}));\n}\nmodule.exports={start,listGroups,getStatus:()=>({status,qr,groupMonitoring:db.prepare('SELECT COUNT(*) AS n FROM allowed_groups WHERE enabled=1').get().n})};
