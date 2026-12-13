@@ -125,7 +125,7 @@ app.get('/api/groups/available',async(req,res)=>{
 app.post('/api/groups',(req,res)=>{
   const id=String(req.body?.group_id||'').trim();
   const name=String(req.body?.group_name||'').trim().slice(0,160);
-  if(!/^\\d{5,25}-\\d{5,25}@g\\.us$/.test(id))return res.status(400).json({error:'Selecione um grupo válido do WhatsApp.'});
+  if(!/^\d{5,25}-\d{5,25}@g\.us$/.test(id))return res.status(400).json({error:'Selecione um grupo válido do WhatsApp.'});
   db.prepare('INSERT INTO allowed_groups(group_id,group_name,enabled) VALUES(?,?,0) ON CONFLICT(group_id) DO UPDATE SET group_name=excluded.group_name')
    .run(id,name);
   res.json({ok:true});
