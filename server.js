@@ -69,7 +69,7 @@ app.get('/api/summary',(req,res)=>res.json({
 }));
 app.get('/api/settings',(req,res)=>res.json(Object.fromEntries(db.prepare('SELECT key,value FROM settings').all().map(x=>[x.key,x.value]))));
 app.put('/api/settings',(req,res)=>{
-  const allowed=['business_name','owner_whatsapp','greeting','discount_limit','ai_enabled'];
+  const allowed=['business_name','owner_whatsapp','greeting','discount_limit','ai_enabled','group_prospecting_enabled'];
   if(req.body?.ai_enabled==='1'&&!assistant.aiConfigured())
     return res.status(400).json({error:'Antes de ativar a IA, configure AI_BASE_URL, AI_API_KEY e AI_MODEL no ambiente do Render.'});
   const save=db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
