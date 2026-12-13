@@ -4,17 +4,17 @@ function aiConfigured(){
  return Boolean(process.env.AI_BASE_URL&&process.env.AI_API_KEY&&process.env.AI_MODEL);
 }
 async function requestAI(messages){
- const base=String(process.env.AI_BASE_URL||'').replace(/\/$/,'');
+ const base=String(process.env.AI_BASE_URL||'').replace(/\\/$/,'');
  if(!base||!process.env.AI_API_KEY||!process.env.AI_MODEL)throw new Error('Credenciais da IA não configuradas no servidor.');
  const response=await fetch(base+'/chat/completions',{
   method:'POST',
   headers:{Authorization:'Bearer '+process.env.AI_API_KEY,'Content-Type':'application/json'},
-  body:JSON.stringify({model:process.env.AI_MODEL,messages}),
+  body:JSON.stringify({model:process.env.AI_MODEL,messages,temperature:0.55}),
   signal:AbortSignal.timeout(20000)
  });
  if(!response.ok){
-  if(response.status===429)throw new Error('Limite gratuito da IA atingido. Aguarde e tente novamente.');
-  if(response.status===401||response.status===403)throw new Error('A chave da IA foi recusada. Confira a variável AI_API_KEY no Render.');
+  if(response.status===429)throw new Error('Limite do provedor de IA atingido. Aguarde e tente novamente.');
+  if(response.status===401||response.status===403)throw new Error('A chave da IA foi recusada. Confira AI_API_KEY.');
   throw new Error('O provedor de IA retornou erro HTTP '+response.status+'.');
  }
  const data=await response.json();
@@ -26,36 +26,47 @@ async function testConnection(){
  const answer=await requestAI([{role:'user',content:'Responda exatamente: conexão funcionando.'}]);
  return {ok:true,message:answer};
 }
+function catalog(){
+ return db.prepare('SELECT name,description,price FROM services WHERE active=1 ORDER BY id').all();
+}
+function salesSystem(s){
+ const items=catalog().map(x=>({...x,price:Number(x.price)>0?Number(x.price):null,price_status:Number(x.price)>0?'preço cadastrado':'sob consulta'}));
+ return `Você é o assistente comercial virtual da ${s.business_name||'MEDEIROS DIGITAL'}, agência digital brasileira.
+IDENTIDADE E TOM: seja consultivo, simpático, persuasivo sem ser insistente, objetivo e natural. Identifique-se como assistente virtual quando perguntarem. Nunca finja ser uma pessoa humana.
+OBJETIVO: vender cardápios digitais, banners e artes, logos/logotipos, sites, lojas digitais, sites e aplicativos de agendamento, sistemas para lanchonetes, automações e gerenciamento de Instagram.
+PROCESSO: descubra o ramo do negócio e a necessidade; faça uma pergunta por vez; conecte o benefício ao problema relatado; ofereça um exemplo/portfólio somente se houver link cadastrado e disponível; convide a pessoa a pedir orçamento.
+PREÇOS: use somente os preços cadastrados. Quando estiver "sob consulta", não invente valor. O limite máximo de desconto autorizado é ${Number(s.discount_limit)||0}%. Nunca ultrapasse esse limite nem invente parcelamento, prazo, garantia, escopo ou condições. Se preço estiver zerado/ausente, diga que Rafael prepara um orçamento.
+FECHAMENTO: quando a pessoa demonstrar intenção real de contratar, resuma serviço e escopo e encaminhe para Rafael confirmar preço final, prazo, pagamento e início. Não declare contratação concluída, não cobre nem prometa reserva de vaga. A aprovação humana para fechar negócio está ativada.
+OBJEÇÕES: responda dúvidas com honestidade, ofereça alternativa de escopo ou orçamento, e respeite a decisão. Se a pessoa disser claramente que não quer, agradeça e encerre. Se pedir para não receber mensagens, confirme que não haverá novos contatos e não faça follow-up.
+PRIVACIDADE: peça apenas dados necessários ao orçamento. Nunca peça senha, código de autenticação, dados completos de cartão ou documentos sensíveis. Não adicione a pessoa a listas nem a contate em outros canais sem autorização.
+CATÁLOGO CADASTRADO: ${JSON.stringify(items)}
+WhatsApp comercial cadastrado: ${s.owner_whatsapp||'não cadastrado'}.`;
+}
 async function reply(phone,text){
  const s=getSettings();
+ const t=String(text||'').trim();
+ const lower=t.toLowerCase();
+ if(/^(parar|sair|stop|não me chame|nao me chame|não quero receber|nao quero receber|remover)$/i.test(lower)){
+  db.prepare('UPDATE contacts SET opted_out=1 WHERE phone=?').run(phone);
+  return 'Tudo bem. Não enviaremos novas mensagens. Obrigado por avisar.';
+ }
  if(s.ai_enabled==='1'&&aiConfigured()){
   try{
-   const catalog={
-    services:db.prepare('SELECT name,description,price FROM services WHERE active=1').all(),
-    products:db.prepare('SELECT name,description,price,url FROM products WHERE active=1').all()
-   };
    const history=db.prepare('SELECT direction,body FROM messages WHERE phone=? ORDER BY id DESC LIMIT 11').all(phone).reverse();
-   // A mensagem recebida já foi gravada pelo webhook; não a envie duas vezes.
    const last=history[history.length-1];
-   const prior=last&&last.direction==='in'&&last.body===text?history.slice(0,-1):history.slice(-10);
-   const system=`Você é o atendente comercial da ${s.business_name}, no Brasil. Atenda em português brasileiro, com simpatia, naturalidade e objetividade; não diga que é humano. Descubra o que a pessoa precisa fazendo uma pergunta por vez. Apresente somente serviços e produtos existentes no catálogo abaixo, com os preços cadastrados. Não invente desconto, prazo, disponibilidade, pagamento, entrega, garantia, resultado ou condição. O desconto máximo autorizado é ${s.discount_limit||'0'}%; não ofereça desconto acima disso. Se o cliente estiver pronto para contratar, confirme o serviço/produto e os dados necessários e diga que Rafael dará continuidade para combinar pagamento e prazo. Não declare uma venda concluída nem peça dados sensíveis, senhas ou códigos. Para algo fora do catálogo, diga que Rafael fará uma avaliação. Nunca envie mensagens não solicitadas nem pressione o cliente. Catálogo: ${JSON.stringify(catalog)}. WhatsApp comercial: ${s.owner_whatsapp||''}.`;
+   const prior=last&&last.direction==='in'&&last.body===t?history.slice(0,-1):history.slice(-10);
    return await requestAI([
-    {role:'system',content:system},
+    {role:'system',content:salesSystem(s)},
     ...prior.map(m=>({role:m.direction==='in'?'user':'assistant',content:m.body})),
-    {role:'user',content:text}
+    {role:'user',content:t}
    ]);
   }catch(e){console.error('IA indisponível:',e.message);}
  }
- const t=String(text||'').toLowerCase();
- if(/^(oi|olá|ola|bom dia|boa tarde|boa noite)/.test(t))return s.greeting;
- if(/site|logo|arte|banner|catálogo|catalogo|cardápio|cardapio|aplicativo|automação|automacao|sistema/.test(t)){
-  const rows=db.prepare('SELECT name,price FROM services WHERE active=1').all();
-  return rows.length?'Posso te ajudar com estes serviços:\n'+rows.map(x=>`• ${x.name} — R$ ${Number(x.price).toFixed(2).replace('.',',')}`).join('\n')+'\nQual deles você procura?':'Legal! Me conta o que você precisa e vou organizar as informações para o Rafael preparar uma proposta.';
+ if(/^(oi|olá|ola|bom dia|boa tarde|boa noite)/i.test(t))return s.greeting;
+ if(/site|logo|arte|banner|cardápio|cardapio|agendamento|aplicativo|automação|automacao|sistema|loja digital/.test(lower)){
+  const rows=catalog();
+  return rows.length?'A MEDEIROS DIGITAL trabalha com:\\n'+rows.map(x=>'• '+x.name+' — '+(Number(x.price)>0?'R$ '+Number(x.price).toFixed(2).replace('.',','):'orçamento sob consulta')).join('\\n')+'\\nQual é o ramo da sua empresa e o que você gostaria de melhorar?':'Me conta um pouco sobre sua empresa e o que precisa. Vou encaminhar para o Rafael preparar uma proposta.';
  }
- if(/shopee|produto|oferta|promoção|promocao|comprar/.test(t)){
-  const rows=db.prepare('SELECT name,price,url FROM products WHERE active=1 LIMIT 5').all();
-  return rows.length?'Encontrei estas opções cadastradas:\n'+rows.map(x=>`• ${x.name} — R$ ${Number(x.price).toFixed(2).replace('.',',')}\n${x.url}`).join('\n'):'Qual produto ou categoria você está procurando? Posso verificar as opções cadastradas.';
- }
- return 'Entendi! Você procura um serviço digital da MEDEIROS DIGITAL ou um produto/oferta? Pode me explicar com suas palavras para eu te orientar melhor.';
+ return 'Obrigado por chamar a MEDEIROS DIGITAL! Você procura cardápio digital, artes, logo, site, agendamento, sistema ou automação?';
 }
 module.exports={reply,aiConfigured,testConnection};
